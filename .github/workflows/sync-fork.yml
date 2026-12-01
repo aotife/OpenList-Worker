@@ -1,0 +1,45 @@
+name: Sync Fork From Upstream
+
+# 定时把上游 OpenListTeam/OpenList-Worker 的 main 合并进本 Fork。
+# 合并产生的 push 会触发 Cloudflare Workers Builds 自动重新构建部署。
+#
+# 若本仓库对上游文件做过改动（例如 wrangler.jsonc 的 D1 绑定），
+# 上游同时改了同一区域时会产生合并冲突，此时本工作流失败，
+# 需要手动同步一次（解决冲突后 push）。fork 配置尽量集中，
+# 可减少冲突面。
+
+on:
+  schedule:
+    # 每天 18:00 UTC（北京时间次日 02:00）
+    - cron: "0 18 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: sync-fork
+  cancel-in-progress: true
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+
+      - name: Merge upstream main
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git remote add upstream https://github.com/OpenListTeam/OpenList-Worker.git
+          git fetch upstream main
+          if git merge-base --is-ancestor upstream/main HEAD; then
+            echo "Already up to date with upstream."
+            exit 0
+          fi
+          git merge --no-edit upstream/main
+          git push origin HEAD:main
