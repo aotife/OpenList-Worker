@@ -1122,6 +1122,13 @@ const driverConfigs: Record<string, any> = {
         help: "自定义设备标识，留空自动生成",
       },
       {
+        name: "root_folder_id",
+        type: "string",
+        default: "0",
+        required: false,
+        help: "根目录文件夹 ID（fid），默认 0 表示网盘根目录；填入子文件夹 fid 可只挂载该目录",
+      },
+      {
         name: "order_by",
         type: "select",
         options: "file_name,updated_at",

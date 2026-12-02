@@ -4,6 +4,8 @@
 export interface DriverQuarkUcTvAddition {
   refresh_token: string
   device_id?: string
+  /** 根目录文件夹 ID，默认 "0"（网盘根目录） */
+  root_folder_id?: string
   order_by?: string // "file_name" | "updated_at"
   order_direction?: string // "asc" | "desc"
   link_method?: "download" | "streaming"

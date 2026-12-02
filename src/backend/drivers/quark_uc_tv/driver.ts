@@ -12,9 +12,11 @@ const DEFAULT_ROOT = "0"
 export class DriverQuarkUcTv implements StorageDriver {
   private client: ClientQuarkUcTv
   private pathCache = new Map<string, string>()
+  private rootId: string
 
   constructor(addition: DriverQuarkUcTvAddition) {
     this.client = new ClientQuarkUcTv(addition)
+    this.rootId = (addition.root_folder_id || "").trim() || DEFAULT_ROOT
   }
 
   async init(): Promise<void> {
@@ -115,11 +117,11 @@ export class DriverQuarkUcTv implements StorageDriver {
 
   private async resolveDirId(physicalPath: string): Promise<string> {
     const clean = physicalPath.split("/").filter(Boolean).join("/")
-    if (!clean) return DEFAULT_ROOT
+    if (!clean) return this.rootId
     if (this.pathCache.has(clean)) return this.pathCache.get(clean)!
 
     const parts = clean.split("/")
-    let currentId = DEFAULT_ROOT
+    let currentId = this.rootId
     for (let i = 0; i < parts.length; i++) {
       const files = await this.client.getFiles(currentId)
       const target = files.find((f) => f.isdir === 1 && f.filename === parts[i])
