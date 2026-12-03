@@ -68,7 +68,6 @@ interface CacheState {
 }
 
 let cache: CacheState | null = null
-let loadPromise: Promise<MediaDb> | null = null
 let saveChain: Promise<void> = Promise.resolve()
 /** 最近一次加载是否失败：失败期间禁止写回，避免用空库覆盖真实数据 */
 let loadFailed = false
@@ -400,10 +399,11 @@ async function readShardUserData(env: any, uid: string): Promise<MediaUserData[]
 
 export async function getMediaDb(env: any): Promise<MediaDb> {
   if (cache && Date.now() - cache.loadedAt < CACHE_TTL_MS) return cache.db
-  if (cache && loadPromise) return cache.db
-  if (loadPromise) return loadPromise
 
-  loadPromise = (async () => {
+  // Do not share an in-flight load Promise across requests: this module is
+  // shared by every request in an isolate, and a cancelled request would leave
+  // later requests awaiting a Promise that can never settle (Workers 500).
+  const task = (async () => {
     let db: MediaDb
     let legacyItems: MediaItem[] = []
     let legacyUserData: MediaUserData[] = []
@@ -514,11 +514,8 @@ export async function getMediaDb(env: any): Promise<MediaDb> {
       ensureConfigs(cache.db)
       return cache.db
     })
-    .finally(() => {
-      loadPromise = null
-    })
 
-  return loadPromise
+  return task
 }
 
 /** 立即失效缓存（管理端导入/清除后调用，避免读到旧值） */
