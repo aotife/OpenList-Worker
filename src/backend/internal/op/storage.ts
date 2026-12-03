@@ -124,7 +124,6 @@ async function getFTPDriver(storageConfig: any): Promise<StorageDriver> {
 }
 
 const driverCache = new Map<string, StorageDriver>()
-const driverInitCache = new Map<string, Promise<StorageDriver>>()
 const cookiePersistenceCache = new Map<string, Promise<void>>()
 const deferredTokenPersistence = new WeakSet<object>()
 
@@ -1330,13 +1329,15 @@ export async function getDriver(
     const cached = driverCache.get(cacheKey)
     if (cached) return cached
 
-    return getOrCreateDriver(driverInitCache, cacheKey, async () => {
-      const ready = driverCache.get(cacheKey)
-      if (ready) return ready
-      const driver = await createDriver(driverName, storageConfig)
-      setDriverCache(cacheKey, driver)
-      return driver
-    })
+    // Never cache an in-flight init Promise: on Workers the module (and this
+    // cache) is shared by every request in the isolate. If the request that
+    // started init is cancelled or finishes first, another request awaiting
+    // that Promise gets "promise was created by a request that has since
+    // ended" and returns 500. Concurrent cold requests may each build a
+    // driver; the resolved instance cache still serves subsequent calls.
+    const driver = await createDriver(driverName, storageConfig)
+    setDriverCache(cacheKey, driver)
+    return driver
   } finally {
     if (deferTokenPersistence) deferredTokenPersistence.delete(storageConfig)
   }

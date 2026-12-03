@@ -1311,7 +1311,6 @@ const ensureDefaultMetas = (db: any) => {
  */
 const DB_CACHE_TTL_MS = 1000
 const dbCache = new WeakMap<object, { ts: number; db: any }>()
-const dbInflight = new WeakMap<object, Promise<any>>()
 
 /**
  * 存储后端解析入口。默认直接委托给 store/backend 的 getStoreBackend；
@@ -1333,7 +1332,6 @@ export const __resetDbCacheForTest = () => {
   // （见 resolveNoArgKey），逐个 delete 即可。
   if (globalEnvCtx && typeof globalEnvCtx === "object") {
     dbCache.delete(globalEnvCtx)
-    dbInflight.delete(globalEnvCtx)
   }
   globalEnvCtx = null
   memoryDb = null
@@ -1369,11 +1367,11 @@ export const __setStoreBackendLoaderForTest = (
  *
  * 为什么需要它（这是一次线上性能事故的修复核心）：
  *
- * `dbCache` / `dbInflight` 都以调用方传入的 `envCtx` 对象作为键。但仓库里有
+ * `dbCache` 以调用方传入的 `envCtx` 对象作为键。但仓库里有
  * 大量内部调用是 **无参** 的（storage.ts 的驱动回调、getSettings/getUsers 等
  * 五个 getter），它们拿不到 request 级 env。此前 getDb() 对无参调用的处理是：
  *
- *     if (!envCtx) return loadDb(envCtx)   // ❌ 直接落盘，两个缓存全部绕过
+ *     if (!envCtx) return loadDb(envCtx)   // ❌ 直接落盘，缓存被绕过
  *
  * 于是「一次无参 getDb()」= 「一次完整的冷加载」：后端全量读 + JSON.parse +
  * 逐字段 AES 解密 + 5 次 ensureDefault*。而一次 WebDAV PROPFIND 或一次页面加载
@@ -1501,31 +1499,27 @@ export const getDb = async (envCtx?: any) => {
   //   有参调用 → 直接用 envCtx；
   //   无参调用 → 回退到请求级 globalEnvCtx，复用同一套缓存。
   //
-  // 历史缺陷：无参时曾直接 `return loadDb(envCtx)`，绕过下面两个缓存，
+  // 历史缺陷：无参时曾直接 `return loadDb(envCtx)`，绕过缓存，
   // 导致每次无参 getDb() 都触发一次完整的后端读取 + 解密，KV 与 D1 同时被
   // 放大数十倍而变慢。只有当连 globalEnvCtx 都没有（进程刚启动、纯内存调试）
   // 时才无法缓存，此时退化为直读——不影响数据正确性，仅是性能兜底。
   const cacheKey = envCtx || resolveNoArgKey()
   if (!cacheKey) return loadDb(envCtx)
 
-  // 1) Concurrent de-duplication: concurrent callers share a single KV read.
-  const pending = dbInflight.get(cacheKey)
-  if (pending) return pending
-
-  // 2) Short-TTL memoization: sequential calls in one request reuse the result.
+  // Short-TTL memoization: reuse resolved values, never share an in-flight
+  // promise. On Workers `env` (and therefore cacheKey) is shared by all
+  // requests in an isolate; if a request is cancelled or finishes while its
+  // load is pending, another request awaiting that promise hits
+  // "This promise was created by a request that has since ended" and 500s.
+  // Concurrent cold requests therefore each load once; the TTL cache still
+  // collapses the following calls.
   const hit = dbCache.get(cacheKey)
   if (hit && Date.now() - hit.ts < DB_CACHE_TTL_MS) return hit.db
 
-  const promise = loadDb(envCtx)
-    .then((db) => {
-      dbCache.set(cacheKey, { ts: Date.now(), db })
-      return db
-    })
-    .finally(() => {
-      dbInflight.delete(cacheKey)
-    })
-  dbInflight.set(cacheKey, promise)
-  return promise
+  return loadDb(envCtx).then((db) => {
+    dbCache.set(cacheKey, { ts: Date.now(), db })
+    return db
+  })
 }
 
 /**
